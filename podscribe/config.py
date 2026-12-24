@@ -16,7 +16,7 @@ def load_config() -> dict | None:
 
 
 def save_config(config: dict):
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     existing = {}
     if CONFIG_FILE.exists():
         try:
@@ -24,6 +24,8 @@ def save_config(config: dict):
         except (json.JSONDecodeError, OSError):
             pass
     existing.update(config)
+    CONFIG_FILE.touch(mode=0o600, exist_ok=True)
+    CONFIG_FILE.chmod(0o600)
     CONFIG_FILE.write_text(
         json.dumps(existing, ensure_ascii=False, indent=2),
         encoding='utf-8',

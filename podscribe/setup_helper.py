@@ -9,7 +9,7 @@ from podscribe.config import CONFIG_FILE, load_config, save_config
 console = Console()
 
 REQUIRED_KEY = 'DASHSCOPE_API_KEY'
-APPLY_URL = 'https://dashscope.console.aliyun.com/apiKey'
+APPLY_URL = 'https://bailian.console.aliyun.com/#/api-key'
 
 
 def check_and_setup() -> str:
