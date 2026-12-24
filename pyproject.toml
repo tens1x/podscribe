@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "podscribe"
-version = "0.1.0"
+version = "0.3.0"
 description = "Podcast transcription tool with SRT and AI post-processing"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,8 +13,12 @@ dependencies = [
     "InquirerPy>=0.3.4",
 ]
 
+[project.optional-dependencies]
+bot = ["reportlab>=4.2,<5", "python-dotenv>=1,<2"]
+
 [tool.setuptools.packages.find]
 include = ["podscribe*"]
 
 [project.scripts]
 podscribe = "podscribe.main:main"
+podscribe-bot = "podscribe.telegram_bot:main"

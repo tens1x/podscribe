@@ -1,6 +1,19 @@
 import re
 import json
 import requests
+from urllib.parse import urlsplit
+
+
+EPISODE = re.compile(
+    r'https?://(?:www\.)?xiaoyuzhoufm\.com/episode/([0-9a-f]{24})(?![\w-])',
+    re.I | re.ASCII,
+)
+
+
+def episode_urls(text: str) -> list[str]:
+    """Extract only canonical single-episode URLs. Never fetch the supplied host."""
+    return list(dict.fromkeys('https://www.xiaoyuzhoufm.com/episode/' + eid.lower()
+                              for eid in EPISODE.findall(text)))
 
 
 def sanitize_filename(title: str) -> str:
@@ -10,8 +23,9 @@ def sanitize_filename(title: str) -> str:
 
 
 def extract_audio_url(episode_url: str) -> tuple:
-    if 'xiaoyuzhoufm.com/episode/' not in episode_url:
-        raise ValueError(f'Invalid Xiaoyuzhou episode URL: {episode_url}')
+    urls = episode_urls(episode_url)
+    if len(urls) != 1:
+        raise ValueError('Expected one Xiaoyuzhou episode URL')
 
     headers = {
         'User-Agent': (
@@ -21,7 +35,7 @@ def extract_audio_url(episode_url: str) -> tuple:
         )
     }
 
-    response = requests.get(episode_url, headers=headers, timeout=30)
+    response = requests.get(urls[0], headers=headers, timeout=30, allow_redirects=False)
     response.raise_for_status()
     html = response.text
 
@@ -48,7 +62,7 @@ def extract_audio_url(episode_url: str) -> tuple:
 
     # Strategy 2: regex fallback for CDN audio URL
     if not audio_url:
-        pattern = r'https://media\.xyzcdn\.net/[^"\'\\s]+\.(?:m4a|mp3|mp4a)'
+        pattern = r'https://media\.xyzcdn\.net/[^"\'\s\\]+\.(?:m4a|mp3|mp4a)'
         match = re.search(pattern, html)
         if match:
             audio_url = match.group(0)
@@ -68,6 +82,10 @@ def extract_audio_url(episode_url: str) -> tuple:
             'The page structure may have changed, or the episode may require login.'
         )
 
+    media = urlsplit(audio_url)
+    if (media.scheme != 'https' or media.username is not None or
+            not (media.hostname or '').endswith(('.xyzcdn.net', '.xiaoyuzhoufm.com'))):
+        raise ValueError('Unsupported media host')
     return audio_url, sanitize_filename(title)
 
 

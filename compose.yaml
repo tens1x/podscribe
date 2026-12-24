@@ -1,0 +1,16 @@
+services:
+  bot:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      PODSCRIBE_POLISH: ${PODSCRIBE_POLISH:-true}
+    volumes:
+      - library:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+volumes:
+  library:

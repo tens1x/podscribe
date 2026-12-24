@@ -11,7 +11,7 @@ from podscribe.history import add_record, load_history
 
 console = Console()
 DEFAULT_OUTPUT_DIR = Path.home() / 'PodScribe'
-VERSION = '0.1.0'
+VERSION = '0.3.0'
 DEFAULT_CONFIG = {
     'output_formats': ['txt', 'srt'],
     'output_dir': str(DEFAULT_OUTPUT_DIR),
@@ -149,7 +149,8 @@ def _state_to_config(state: dict) -> dict:
 
 
 def _parse_episode_urls(raw_urls: str) -> list[str]:
-    return [url.strip() for url in raw_urls.split(',') if url.strip()]
+    from podscribe.podcast_downloader import episode_urls
+    return episode_urls(raw_urls)
 
 
 def _prompt_episode_urls(
@@ -469,15 +470,16 @@ def _process_episode(
     from podscribe.podcast_downloader import download_audio, extract_audio_url
     from podscribe.srt_formatter import sentences_to_srt
     from podscribe.task_state import clear_state, save_state
-    from podscribe.transcriber import resume_transcription, transcribe_audio
+    from podscribe.transcriber import resume_transcription, submit_transcription, TaskFailed
 
     config = _normalize_config(config)
     state = resumed_state.copy() if resumed_state else _build_state(episode_url, config)
     completed_step = state.get('completed_step', 0)
-    output_path = Path(config['output_dir'])
+    output_path = Path(config['output_dir']).expanduser()
     output_path.mkdir(parents=True, exist_ok=True)
 
-    total_steps = 3 + (1 if config['save_audio'] else 0) + (1 if config['use_ai'] else 0)
+    polish = config['use_ai'] and 'txt' in config['output_formats']
+    total_steps = 3 + int(config['save_audio']) + int(polish)
     current_step = 0
 
     console.print()
@@ -503,7 +505,7 @@ def _process_episode(
             if completed_step < current_step:
                 console.print()
                 console.print(f'  [bold cyan][{current_step}/{total_steps}][/] [cyan]Downloading audio...[/]')
-                audio_save_path = Path(config['audio_dir'])
+                audio_save_path = Path(config['audio_dir']).expanduser()
                 audio_save_path.mkdir(parents=True, exist_ok=True)
                 audio_ext = audio_url.rsplit('.', 1)[-1].split('?')[0]
                 audio_file = audio_save_path / f'{episode_title}.{audio_ext}'
@@ -513,27 +515,35 @@ def _process_episode(
                 save_state(state)
 
         current_step += 1
-        with console.status(f'[bold cyan][{current_step}/{total_steps}][/] [cyan]Transcribing audio (Qwen3-ASR)...[/]', spinner='dots'):
-            task_id = state.get('task_id')
-            if task_id:
-                result = resume_transcription(task_id)
-            else:
-                result = transcribe_audio(audio_url)
+        with console.status(f'[bold cyan][{current_step}/{total_steps}][/] [cyan]Transcribing audio (Qwen-Audio 3.1)...[/]', spinner='dots'):
+            if not state.get('task_id'):
+                state['task_id'] = submit_transcription(audio_url)
+                save_state(state)
+            try:
+                result = state.get('raw_result') or resume_transcription(state['task_id'])
+            except TaskFailed:
+                state.pop('task_id', None)
+                save_state(state)
+                raise
+            state['raw_result'] = result
         text = result['text']
         sentences = result['sentences']
         state['completed_step'] = current_step
         save_state(state)
         console.print(f'  [green]✓[/] Recognized {len(text)} characters, {len(sentences)} sentences')
 
-        if config['use_ai']:
+        if polish:
             current_step += 1
             with console.status(f'[bold cyan][{current_step}/{total_steps}][/] [cyan]AI post-processing (Qwen)...[/]', spinner='dots'):
                 from podscribe.ai_postprocess import postprocess_text
 
-                text = postprocess_text(text)
+                text, failures = postprocess_text(text)
             state['completed_step'] = current_step
             save_state(state)
-            console.print('  [green]✓[/] Post-processing complete')
+            if failures:
+                console.print(f'  [yellow]Kept original text for {failures} failed segment(s).[/]')
+            else:
+                console.print('  [green]✓[/] Post-processing complete')
 
         current_step += 1
         saved_files = []
@@ -579,7 +589,7 @@ def _process_episode(
         console.print('\n  [bold red]Error:[/] Request timed out. Check your network.')
         return False
     except requests.exceptions.HTTPError as error:
-        status_code = error.response.status_code if error.response else 'unknown'
+        status_code = error.response.status_code if error.response is not None else 'unknown'
         message = f'HTTP {status_code}'
         _record_failure(episode_url, state, message)
         console.print(f'\n  [bold red]Error:[/] {message}')
